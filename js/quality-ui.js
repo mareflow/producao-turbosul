@@ -137,13 +137,7 @@ async function executeQualityApproval(){
     const state=qualityState;
     if(!qualityCanApprove()||!await qualityReworkReady()||state!==qualityState)return;
     await qualityRun(async()=>{
-        const result=await QualityFlow.decide(supabaseClient,state.id,state.cycle,'APPROVED',{reviewed:state.reviewed,checks:qualityReadChecks()});
-        if(!result.alreadyCompleted){
-            try{
-                const session=await supabaseClient.auth.getSession();
-                await fetch(API_ACTION,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({os_id:state.id,action:'QUALITY_APPROVED',inspector_id:session.data?.session?.user?.id || null,serial_number:qualityEl('serial-number').innerText,timestamp:new Date().toISOString()})});
-            }catch(error){console.warn('Aprovação salva; notificação adicional indisponível.',error);}
-        }
+        await QualityFlow.decide(supabaseClient,state.id,state.cycle,'APPROVED',{reviewed:state.reviewed,checks:qualityReadChecks()});
         qualityNotify('Turbina aprovada e enviada à Expedição.');location.reload();
     });
 }
