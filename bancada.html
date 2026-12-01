@@ -530,7 +530,7 @@
                     let timeBadgeHtml = '';
                     let actionBtnHtml = '';
 
-                    if (savedLog) {
+                    if (savedLog && !isActive && !isPaused) {
                         const min = Math.floor(savedLog.duration_seconds / 60);
                         const sec = savedLog.duration_seconds % 60;
                         timeBadgeHtml = `<span class="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-black uppercase border border-emerald-100"><i class="fa-solid fa-clock mr-1"></i> ${min}:${sec.toString().padStart(2, '0')} min</span>`;
@@ -697,9 +697,10 @@
             const pausedKey = `timer_paused_${selectedOS.id}_${componentName}_${serviceName}`;
             
             const startTimeStr = localStorage.getItem(timerKey);
-            const pausedTime = parseInt(localStorage.getItem(pausedKey) || '0', 10);
-            
-            if (!startTimeStr && pausedTime === 0) return;
+            const pausedTimeStr = localStorage.getItem(pausedKey);
+            const pausedTime = parseInt(pausedTimeStr || '0', 10);
+
+            if (!startTimeStr && pausedTimeStr === null) return;
 
             let activeElapsed = 0;
             let endTime = new Date();
@@ -714,9 +715,6 @@
             }
 
             const durationSeconds = Math.max(1, activeElapsed + pausedTime);
-
-            localStorage.removeItem(timerKey);
-            localStorage.removeItem(pausedKey);
 
             let trackingData = [];
             const trackingList = selectedOS.full_tracking || selectedOS.tracking || [];
@@ -754,6 +752,8 @@
                     }, { onConflict: 'service_order_id,component_name' });
 
                 if (!error) {
+                    localStorage.removeItem(timerKey);
+                    localStorage.removeItem(pausedKey);
                     if (trk) {
                         trk.tracking_data = trackingData;
                         trk.status = 'Finalizado';

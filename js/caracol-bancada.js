@@ -17,8 +17,12 @@ const CaracolBancada = {
             this.state=ctx;this.draw();renderComponents();
         } catch(error) { if(token===this.token)this.panel().innerHTML=`<p class="p-5 text-sm text-red-700">Não foi possível carregar o checklist: ${this.escape(error.message)}. Selecione a O.S. para tentar novamente.</p>`; }
     },
-    draw() {
+    draw(editing = false) {
         const ctx=this.state;if(!ctx)return;
+        if (ctx.ready && !editing && !this.dirty) {
+            this.drawSaved(ctx);
+            return;
+        }
         const original=new Map(ctx.baseline.map(row=>[CaracolChecklist.norm(row.item_name),row]));
         const saved=new Map((ctx.audit?.rows || []).map(row=>[CaracolChecklist.norm(row.item_name),row]));
         const condemned=ctx.audit ? ctx.audit.condemned : original.has(CaracolChecklist.norm(CaracolChecklist.condemned));
@@ -31,19 +35,55 @@ const CaracolBancada = {
         <label class="flex items-center gap-2 text-xs font-bold"><input data-caracol-reviewed type="checkbox" required ${ctx.ready?'checked':''}> Conferi o checklist 3 do Caracol nesta entrada na Bancada.</label>
         <p class="text-xs text-slate-600">Pode salvar e validar com todos os itens como “Não informado”.</p>
         <details data-caracol-leader class="border rounded-xl p-3"><summary class="cursor-pointer font-bold text-xs">Liberação do líder quando houver divergência</summary><ul data-caracol-differences class="text-xs text-amber-900 list-disc pl-5 mt-2" hidden></ul><div class="grid md:grid-cols-2 gap-3 mt-3"><label class="text-xs">Senha do líder<input data-caracol-password type="password" autocomplete="off" class="block w-full border rounded-lg p-2 mt-1"></label><label class="text-xs">O que foi feito para tratar a divergência<textarea data-caracol-leader-note class="block w-full border rounded-lg p-2 mt-1" rows="2"></textarea></label></div></details>
-        <button type="submit" class="bg-indigo-600 text-white font-bold uppercase text-xs px-5 py-3 rounded-xl">Salvar e validar checklist do Caracol</button>
-        <p data-caracol-result role="status" class="text-xs font-bold text-emerald-800">${ctx.ready?'Checklist validado. Você já pode encaminhar a CT.':''}</p>
+        <div class="flex flex-wrap gap-2">
+            <button type="submit" class="bg-indigo-600 text-white font-bold uppercase text-xs px-5 py-3 rounded-xl">Salvar e validar checklist do Caracol</button>
+            ${ctx.ready ? '<button type="button" data-caracol-cancel class="rounded-xl border border-slate-200 px-4 py-3 text-xs font-bold text-slate-700">Voltar ao checklist gravado</button>' : ''}
+        </div>
         <p data-caracol-error role="alert" class="text-xs font-bold text-red-700"></p></form>`;
         const changed=()=>{
-            this.dirty=true;this.state.ready=false;
-            this.panel().querySelector('[data-caracol-result]').textContent='';
+            this.dirty=true;
             this.panel().querySelector('[data-caracol-error]').textContent='';
             this.notice('Há alterações não validadas. Salve o checklist antes de encaminhar a CT.');
+            renderComponents();
+        };
+        const cancel = this.panel().querySelector('[data-caracol-cancel]');
+        if (cancel) cancel.onclick = () => {
+            this.dirty = false;
+            this.draw();
             renderComponents();
         };
         this.panel().querySelector('form').oninput=changed;
         this.panel().querySelector('[data-caracol-condemned]').onchange=event=>{this.panel().querySelector('[data-caracol-items]').hidden=event.target.checked;changed();};
         this.panel().querySelector('form').onsubmit=event=>{event.preventDefault();this.save();};
+    },
+    drawSaved(ctx) {
+        const badgeColors = {
+            'PEÇA OK': 'bg-emerald-100 text-emerald-800',
+            RECONDICIONAR: 'bg-amber-100 text-amber-900',
+            TROCAR: 'bg-red-100 text-red-800',
+            'ITEM FALTANTE': 'bg-red-100 text-red-800'
+        };
+        const answered = ctx.audit.rows.filter(row => row.status !== 'NÃO INFORMADO' || row.observation);
+        const items = answered.map(row => `
+            <li class="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+                <div><p class="font-bold text-slate-800">${this.escape(row.item_name)}</p>
+                    ${row.observation ? `<p class="mt-1 text-slate-600">${this.escape(row.observation)}</p>` : ''}</div>
+                <span class="rounded-lg px-2 py-1 text-[10px] font-bold ${badgeColors[row.status] || 'bg-slate-100 text-slate-700'}">${this.escape(row.status)}</span>
+            </li>`).join('');
+        const cardId = 'comp-' + ctx.part.component_name.replace(/\s+/g, '-');
+        this.panel().innerHTML = `<div class="space-y-4 p-5" data-caracol-saved>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div><h3 class="text-sm font-black uppercase text-slate-800">3. Checklist do Caracol gravado</h3>
+                    <p data-caracol-message role="status" class="mt-1 text-xs font-bold text-emerald-800">Conferência validada. Use o card da CT para encaminhar a peça.</p></div>
+                <div class="flex flex-wrap gap-2">
+                    <a href="#${this.escape(cardId)}" class="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white">Ir para o card da CT</a>
+                    <button type="button" data-caracol-edit class="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700">Editar conferência</button>
+                </div>
+            </div>
+            ${items ? `<ul class="grid gap-2 md:grid-cols-2">${items}</ul>` : '<p class="text-xs text-slate-600">Conferência salva com todos os itens como “Não informado”.</p>'}
+            ${ctx.audit.leader_note ? `<p class="text-xs text-slate-600"><strong>Tratamento da divergência</strong> ${this.escape(ctx.audit.leader_note)}</p>` : ''}
+        </div>`;
+        this.panel().querySelector('[data-caracol-edit]').onclick = () => this.draw(true);
     },
     async save() {
         if(this.busy || !this.state)return;
@@ -62,7 +102,7 @@ const CaracolBancada = {
             this.state=fresh;this.dirty=false;this.draw();renderComponents();
         } catch(error) {
             if(token!==this.token)return;
-            this.dirty=true;this.state.ready=false;
+            this.dirty=true;
             errorMessage.textContent=error.message || 'Não foi possível salvar o checklist. Tente novamente.';
             this.notice(errorMessage.textContent);
             const compared=condemned ? [{item_name:CaracolChecklist.condemned,status:'TROCAR'}] : rows;
@@ -85,7 +125,7 @@ const CaracolBancada = {
         const id=this.id(),token=this.token;
         try {
             const fresh=await CaracolChecklist.load(supabaseClient,id);
-            if(id!==this.id() || token!==this.token)return false;
+            if(id!==this.id() || token!==this.token || this.dirty || this.busy)return false;
             const changed=this.state.entry!==fresh.entry || this.state.baselineSignature!==fresh.baselineSignature;
             this.state=fresh;
             if(changed){this.draw();renderComponents();return false;}

@@ -204,6 +204,15 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     ui.dirty=false;ctx.renderComponents();
     assert.ok(!/data-routing-target="SOLDA" disabled/.test(ctx.document.getElementById('metrology-grid').innerHTML),'salvar revisão libera encaminhamento');
     ui.draw();
+    const savedSummary=ctx.document.getElementById('caracol-bancada-panel').innerHTML;
+    assert.ok(savedSummary.includes('Checklist do Caracol gravado'));
+    assert.ok(savedSummary.includes('Trinca Base Face ou Gases'));
+    assert.ok(savedSummary.includes('PEÇA OK'));
+    assert.ok(savedSummary.includes('href="#comp-CT"'));
+    assert.ok(!savedSummary.includes('<select'),'conferência gravada apresenta resumo em leitura');
+    await save(allUnspecified);ui.state=await model.load(client,'os');ui.draw();
+    assert.ok(ctx.document.getElementById('caracol-bancada-panel').innerHTML.includes('Conferência salva com todos os itens'));
+    ui.draw(true);
     const panel=ctx.document.getElementById('caracol-bancada-panel').innerHTML;
     assert.equal((panel.match(/data-caracol-row data-index=/g)||[]).length,19);
     assert.ok(panel.includes('3. Checklist do Caracol (Caixa Quente)'));
