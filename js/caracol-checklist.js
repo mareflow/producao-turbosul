@@ -46,7 +46,6 @@ const CaracolChecklist = {
         if (condemned) return [{item_name:this.condemned,status:'TROCAR',observation:rows.find(r=>this.norm(r.item_name)===this.norm(this.condemned))?.observation || ''}];
         const names = new Set(rows.map(row=>this.norm(row.item_name)));
         if (names.size !== this.items.length || rows.length !== this.items.length || !this.items.every(name=>names.has(this.norm(name))) || rows.some(row=>!this.statuses.includes(row.status))) throw new Error('Confira todos os itens do checklist do Caracol.');
-        if (rows.every(row=>row.status==='NÃO INFORMADO')) throw new Error('Preencha os vereditos do checklist do Caracol antes de validar.');
         return rows;
     },
     differences(rows, baseline) {
@@ -58,9 +57,9 @@ const CaracolChecklist = {
             const analysis = original.get(key)?.status || 'NÃO INFORMADO';
             const bench = current.get(key)?.status || 'NÃO INFORMADO';
             if (this.norm(analysis) === this.norm(bench)) return [];
-            // Sem veredito anterior, a Bancada registra a primeira avaliação do item.
-            // A condenação integral continua sujeita à liberação do líder.
-            if (this.norm(analysis) === 'NAO INFORMADO' && key !== condemnation) return [];
+            // Só há divergência entre itens se os dois setores emitiram um veredito.
+            // Mudanças na condenação integral continuam sujeitas à liberação do líder.
+            if (key !== condemnation && [analysis, bench].some(status => this.norm(status) === 'NAO INFORMADO')) return [];
             return [{ item_name: current.get(key)?.item_name || original.get(key).item_name, analysis, bench }];
         });
     },

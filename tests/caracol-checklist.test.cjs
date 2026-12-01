@@ -56,7 +56,12 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     baseline();let state=await model.load(client,'os');assert.equal(state.ready,false);
     await assert.rejects(model.save(client,'os',state.entry,state.baselineSignature,answered(),false,false),/Confirme/);
     await assert.rejects(save(answered().slice(1)),/todos os itens/);
-    await assert.rejects(save(answered().map(row=>({...row,status:'NÃO INFORMADO'}))),/Preencha/);
+    const allUnspecified = answered().map(row => ({...row,status:'NÃO INFORMADO'}));
+    const confirmedWithoutVerdicts = await save(allUnspecified);
+    assert.equal(confirmedWithoutVerdicts.differences.length,0,'sem vereditos na Bancada não há divergências individuais a autorizar');
+    const reloaded = await model.load(client,'os');
+    assert.equal(reloaded.ready,true,'confirmação sem vereditos continua validada após recarregar');
+    assert.deepEqual(structuredClone(reloaded.audit.rows),allUnspecified,'histórico preserva os 19 itens como Não informado');
     const original=JSON.stringify(tables.checklist_analysis_general);
     const audit=await save();assert.equal(audit.user_id,'operator');assert.equal(audit.rows.length,19);
     assert.equal((await model.load(client,'os')).ready,true,'validação persiste após reabrir a O.S.');
@@ -134,7 +139,7 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     for(const [index,target] of pendingTargets.entries()){
         const ct=tables.component_tracking[0];ct.current_stage='BANCADA';ct.current_sector='BANCADA';
         ct.tracking_data.push({action:'ROTEAMENTO',from:'SOLDA',to:'BANCADA',timestamp:'2026-11-10T12:0'+index+':00Z'});
-        tables.service_orders[0].status='Em Produção';await save();ui.state=await model.load(client,'os');ui.dirty=false;
+        tables.service_orders[0].status='Em Produção';await save(allUnspecified);ui.state=await model.load(client,'os');ui.dirty=false;
         assert.equal(await flow.move('CT',target),true,'revisão validada permite encaminhar para '+target);
         assert.equal(ct.current_stage,target);
     }
@@ -203,6 +208,7 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     assert.equal((panel.match(/data-caracol-row data-index=/g)||[]).length,19);
     assert.ok(panel.includes('3. Checklist do Caracol (Caixa Quente)'));
     assert.ok(/data-caracol-error role="alert"/.test(panel),'erro aparece junto ao botão Salvar');
+    assert.ok(/data-caracol-reviewed type="checkbox" required checked/.test(panel),'confirmação persistida aparece marcada ao reabrir');
     assert.ok(!panel.includes('Reparos Gerais (Interno)'));
     console.log('OK: checklist 3 somente Análise/Bancada, 19 itens, legado, condenação, autorização com observação, persistência, reentrada, serviços/retrabalho livres, trava de movimentação persistida em todos os destinos e Desmontagem sem falsa divergência');
 })().catch(error=>{console.error(error);process.exitCode=1;});
