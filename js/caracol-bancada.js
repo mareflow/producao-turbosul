@@ -29,9 +29,17 @@ const CaracolBancada = {
             return `<div data-caracol-row data-index="${index}" class="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 border rounded-xl"><div class="text-xs font-bold">${this.escape(name)}<p class="mt-1 font-normal text-slate-500">Análise: ${this.escape(base?.status || 'NÃO INFORMADO')}</p>${base?.observation?`<p class="font-normal text-slate-500">${this.escape(base.observation)}</p>`:''}</div><label class="text-xs">Veredito na Bancada<select data-caracol-status class="block w-full border rounded-lg p-2 mt-1">${CaracolChecklist.statuses.map(status=>`<option ${status===(row?.status||'NÃO INFORMADO')?'selected':''}>${status}</option>`).join('')}</select></label><label class="text-xs">Observação<input data-caracol-note class="block border rounded-lg p-2 w-full mt-1" value="${this.escape(row?.observation||'')}"></label></div>`;
         }).join('')}</div>
         <label class="flex items-center gap-2 text-xs font-bold"><input data-caracol-reviewed type="checkbox" required> Conferi o checklist 3 do Caracol nesta entrada na Bancada.</label>
-        <details class="border rounded-xl p-3"><summary class="cursor-pointer font-bold text-xs">Liberação do líder quando houver divergência</summary><div class="grid md:grid-cols-2 gap-3 mt-3"><label class="text-xs">Senha do líder<input data-caracol-password type="password" autocomplete="off" class="block w-full border rounded-lg p-2 mt-1"></label><label class="text-xs">O que foi feito para tratar a divergência<textarea data-caracol-leader-note class="block w-full border rounded-lg p-2 mt-1" rows="2"></textarea></label></div></details>
-        <button type="submit" class="bg-indigo-600 text-white font-bold uppercase text-xs px-5 py-3 rounded-xl">Salvar e validar checklist do Caracol</button></form>`;
-        const changed=()=>{this.dirty=true;this.state.ready=false;this.notice('Há alterações não validadas. Salve o checklist antes de encaminhar a CT.');renderComponents();};
+        <details data-caracol-leader class="border rounded-xl p-3"><summary class="cursor-pointer font-bold text-xs">Liberação do líder quando houver divergência</summary><ul data-caracol-differences class="text-xs text-amber-900 list-disc pl-5 mt-2" hidden></ul><div class="grid md:grid-cols-2 gap-3 mt-3"><label class="text-xs">Senha do líder<input data-caracol-password type="password" autocomplete="off" class="block w-full border rounded-lg p-2 mt-1"></label><label class="text-xs">O que foi feito para tratar a divergência<textarea data-caracol-leader-note class="block w-full border rounded-lg p-2 mt-1" rows="2"></textarea></label></div></details>
+        <button type="submit" class="bg-indigo-600 text-white font-bold uppercase text-xs px-5 py-3 rounded-xl">Salvar e validar checklist do Caracol</button>
+        <p data-caracol-result role="status" class="text-xs font-bold text-emerald-800">${ctx.ready?'Checklist validado. Você já pode encaminhar a CT.':''}</p>
+        <p data-caracol-error role="alert" class="text-xs font-bold text-red-700"></p></form>`;
+        const changed=()=>{
+            this.dirty=true;this.state.ready=false;
+            this.panel().querySelector('[data-caracol-result]').textContent='';
+            this.panel().querySelector('[data-caracol-error]').textContent='';
+            this.notice('Há alterações não validadas. Salve o checklist antes de encaminhar a CT.');
+            renderComponents();
+        };
         this.panel().querySelector('form').oninput=changed;
         this.panel().querySelector('[data-caracol-condemned]').onchange=event=>{this.panel().querySelector('[data-caracol-items]').hidden=event.target.checked;changed();};
         this.panel().querySelector('form').onsubmit=event=>{event.preventDefault();this.save();};
@@ -42,13 +50,31 @@ const CaracolBancada = {
         const rows=[...panel.querySelectorAll('[data-caracol-row]')].map(row=>({item_name:CaracolChecklist.items[Number(row.dataset.index)],status:row.querySelector('[data-caracol-status]').value,observation:row.querySelector('[data-caracol-note]').value.trim()}));
         const condemned=panel.querySelector('[data-caracol-condemned]').checked,reviewed=panel.querySelector('[data-caracol-reviewed]').checked;
         const leader={authorized:panel.querySelector('[data-caracol-password]').value==='TURBOSUL2026',note:panel.querySelector('[data-caracol-leader-note]').value.trim()};
+        const errorMessage=panel.querySelector('[data-caracol-error]');
+        errorMessage.textContent='';
+        panel.querySelector('[data-caracol-differences]').hidden=true;
         this.busy=true;form.querySelectorAll('input,select,textarea,button').forEach(node=>node.disabled=true);
         try {
             await CaracolChecklist.save(supabaseClient,ctx.id,ctx.entry,ctx.baselineSignature,rows,condemned,reviewed,leader);
             const fresh=await CaracolChecklist.load(supabaseClient,ctx.id);
             if(token!==this.token || ctx.id!==this.id())return;
             this.state=fresh;this.dirty=false;this.draw();renderComponents();
-        } catch(error) { if(token===this.token){this.dirty=true;this.state.ready=false;this.notice(error.message);renderComponents();} }
+        } catch(error) {
+            if(token!==this.token)return;
+            this.dirty=true;this.state.ready=false;
+            errorMessage.textContent=error.message || 'Não foi possível salvar o checklist. Tente novamente.';
+            this.notice(errorMessage.textContent);
+            const compared=condemned ? [{item_name:CaracolChecklist.condemned,status:'TROCAR'}] : rows;
+            const differences=CaracolChecklist.differences(compared,ctx.baseline);
+            if(reviewed && differences.length && (!leader.authorized || !leader.note)) {
+                const list=panel.querySelector('[data-caracol-differences]');
+                list.innerHTML=differences.map(({item_name,analysis,bench})=>
+                    '<li>'+this.escape(item_name)+' · Análise: '+this.escape(analysis)+' · Bancada: '+this.escape(bench)+'</li>').join('');
+                list.hidden=false;
+                panel.querySelector('[data-caracol-leader]').open=true;
+            }
+            renderComponents();
+        }
         finally {if(token===this.token){this.busy=false;form.querySelectorAll('input,select,textarea,button').forEach(node=>node.disabled=false);}}
     },
     async ensure(component, expectedId) {

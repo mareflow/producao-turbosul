@@ -52,8 +52,17 @@ const CaracolChecklist = {
     differences(rows, baseline) {
         const current = new Map(rows.map(row=>[this.norm(row.item_name),row]));
         const original = new Map(baseline.map(row=>[this.norm(row.item_name),row]));
-        return [...new Set([...current.keys(),...original.keys()])].filter(key=>this.norm(current.get(key)?.status || 'NÃO INFORMADO')!==this.norm(original.get(key)?.status || 'NÃO INFORMADO'))
-            .map(key=>({item_name:current.get(key)?.item_name || original.get(key).item_name,analysis:original.get(key)?.status || 'NÃO INFORMADO',bench:current.get(key)?.status || 'NÃO INFORMADO'}));
+        const condemnation = this.norm(this.condemned);
+        const keys = [...new Set([...current.keys(), ...original.keys()])];
+        return keys.flatMap(key => {
+            const analysis = original.get(key)?.status || 'NÃO INFORMADO';
+            const bench = current.get(key)?.status || 'NÃO INFORMADO';
+            if (this.norm(analysis) === this.norm(bench)) return [];
+            // Sem veredito anterior, a Bancada registra a primeira avaliação do item.
+            // A condenação integral continua sujeita à liberação do líder.
+            if (this.norm(analysis) === 'NAO INFORMADO' && key !== condemnation) return [];
+            return [{ item_name: current.get(key)?.item_name || original.get(key).item_name, analysis, bench }];
+        });
     },
     async save(client, id, expectedEntry, expectedBaseline, rows, condemned, reviewed, leader={}) {
         const ctx = await this.load(client,id);
@@ -68,7 +77,7 @@ const CaracolChecklist = {
         const payload = {kind:'caracol_bancada_audit',entry:ctx.entry,baseline:ctx.baselineSignature,rows,condemned,reviewed:true,differences,
             leader_note:differences.length ? leader.note.trim() : '',user_id:user.id,user_name:user.user_metadata?.name || user.email,timestamp:new Date().toISOString()};
         await this.checked(client.from('history_events').insert({service_order_id:id,user_id:user.id,action:this.action,description:JSON.stringify(payload),
-            details:`Checklist 3 do Caracol conferido na Bancada por ${payload.user_name}. ${differences.length ? 'Divergências autorizadas pelo líder. Tratamento: '+payload.leader_note : 'Sem divergências com a Análise Técnica.'}`,timestamp:payload.timestamp}));
+            details:`Checklist 3 do Caracol conferido na Bancada por ${payload.user_name}. ${differences.length ? 'Divergências autorizadas pelo líder. Tratamento: '+payload.leader_note : 'Sem divergências com os vereditos registrados na Análise Técnica.'}`,timestamp:payload.timestamp}));
         return payload;
     }
 };

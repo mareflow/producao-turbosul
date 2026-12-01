@@ -38,6 +38,21 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     for(const name of ['CT','Caracol','Carcaça de Turbina','CARCAÇA DE TURBINA (CT)'])assert.ok(model.isCT(name));
     assert.equal(model.isCT('CCO'),false);
     assert.equal(model.isItem('Almofada Vedação Caracol'),false,'item do checklist geral permanece nos outros setores');
+    // O.S. legada: o diagnóstico geral da CT existe, mas o checklist 3 não foi preenchido.
+    tables.checklist_analysis_general=[{service_order_id:'os',item_name:'CARCAÇA DE TURBINA (CT)',status:'PEÇA OK'}];
+    const ct= tables.component_tracking[0];
+    ct.tracking_data=[{service:'ROSCAS',duration_seconds:274}];
+    const trackingBefore=JSON.stringify(ct);
+    const firstReview=answered().map((row,index)=>({...row,status:index===0?'PEÇA OK':'NÃO INFORMADO'}));
+    const firstAudit=await save(firstReview);
+    assert.equal(firstAudit.differences.length,0,'primeiro veredito do Caracol não exige senha do líder');
+    assert.equal((await model.load(client,'os')).ready,true,'primeira conferência libera a CT');
+    assert.equal(JSON.stringify(ct),trackingBefore,'conferência preserva serviços e tempos');
+    await assert.rejects(save([],{},true),/liberação do líder/,'condenação integral ainda exige autorização');
+    tables.checklist_analysis_caracol=[{service_order_id:'os',item_name:model.items[0],status:'NÃO INFORMADO'}];
+    assert.equal((await save(firstReview)).differences.length,0,'registro legado sem veredito também permite primeira avaliação');
+    tables.checklist_analysis_caracol=[];
+    tables.history_events=[];
     baseline();let state=await model.load(client,'os');assert.equal(state.ready,false);
     await assert.rejects(model.save(client,'os',state.entry,state.baselineSignature,answered(),false,false),/Confirme/);
     await assert.rejects(save(answered().slice(1)),/todos os itens/);
@@ -187,6 +202,7 @@ async function save(rows=answered(),leader={},condemned=false){const state=await
     const panel=ctx.document.getElementById('caracol-bancada-panel').innerHTML;
     assert.equal((panel.match(/data-caracol-row data-index=/g)||[]).length,19);
     assert.ok(panel.includes('3. Checklist do Caracol (Caixa Quente)'));
+    assert.ok(/data-caracol-error role="alert"/.test(panel),'erro aparece junto ao botão Salvar');
     assert.ok(!panel.includes('Reparos Gerais (Interno)'));
     console.log('OK: checklist 3 somente Análise/Bancada, 19 itens, legado, condenação, autorização com observação, persistência, reentrada, serviços/retrabalho livres, trava de movimentação persistida em todos os destinos e Desmontagem sem falsa divergência');
 })().catch(error=>{console.error(error);process.exitCode=1;});
