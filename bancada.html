@@ -512,15 +512,19 @@
 
                 const cardStyle = isSent ? 'opacity-40 grayscale pointer-events-none' : '';
 
-                const tasks = comp.isSpecial ? comp.items : (name === 'CONJUNTO ROTATIVO' && ProductionFlow.isNew(selectedOS) ? ['ANÁLISE DO CONJUNTO NOVO'] : STRUCTURE[name] || ['AJUSTE GERAL BANCADA']);
-                const trackingData = trk && trk.tracking_data ? (typeof trk.tracking_data === 'string' ? JSON.parse(trk.tracking_data) : trk.tracking_data) : [];
+                const isNewCore = name === CoreInspection.component && ProductionFlow.isNew(selectedOS);
+                const inspection = isNewCore ? ProductionFlow.coreInspection(selectedOS) : null;
+                const receipt = inspection?.review ? null : inspection?.receipt;
+                const tasks = receipt ? [CoreInspection.service] : isNewCore ? [] : (comp.isSpecial ? comp.items : STRUCTURE[name] || ['AJUSTE GERAL BANCADA']);
+                const trackingData = ProductionFlow.logs(trk);
+                if (receipt) CoreInspection.rescueLegacyTimer(selectedOS.id, receipt, trackingData);
 
                 const itemHtml = tasks.map(t => {
                     const cleanItemName = t.replace(/\s+/g, '_').toLowerCase();
-                    const savedLog = Array.isArray(trackingData) ? trackingData.find(log => log.service === t) : null;
-                    
-                    const timerKey = `timer_${selectedOS.id}_${name}_${t}`;
-                    const pausedKey = `timer_paused_${selectedOS.id}_${name}_${t}`;
+                    const savedLog = receipt ? CoreInspection.savedTime(trackingData, receipt) : trackingData.find(log => log.service === t);
+                    const task = receipt ? CoreInspection.task(receipt.receipt_id) : t;
+                    const timerKey = `timer_${selectedOS.id}_${name}_${task}`;
+                    const pausedKey = `timer_paused_${selectedOS.id}_${name}_${task}`;
                     const startTimeStr = localStorage.getItem(timerKey);
                     const pausedTimeStr = localStorage.getItem(pausedKey);
                     
@@ -534,7 +538,7 @@
                         const min = Math.floor(savedLog.duration_seconds / 60);
                         const sec = savedLog.duration_seconds % 60;
                         timeBadgeHtml = `<span class="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-black uppercase border border-emerald-100"><i class="fa-solid fa-clock mr-1"></i> ${min}:${sec.toString().padStart(2, '0')} min</span>`;
-                        actionBtnHtml = `
+                        actionBtnHtml = receipt ? '<span class="text-xs font-bold text-emerald-700">Tempo registrado</span>' : `
                             <button type="button" onclick="resumeSavedServiceTimer('${name}', '${t}', ${savedLog.duration_seconds})" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1 px-2 rounded-lg transition-all uppercase text-[9px] tracking-wider border border-slate-200 shadow-sm" title="Retomar contagem e somar mais tempo"><i class="fa-solid fa-play mr-1 text-[8px]"></i> Retomar</button>
                         `;
                     } else if (isActive) {
@@ -544,10 +548,10 @@
                         const m = Math.floor(total / 60);
                         const s = total % 60;
                         const formattedTime = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-                        timeBadgeHtml = `<span id="badge-${name}-${cleanItemName}" data-timer-comp="${name}" data-timer-item="${t}" class="live-service-timer text-[10px] text-orange-600 bg-orange-50 px-2 py-0.5 rounded font-black animate-pulse border border-orange-100">${formattedTime}</span>`;
+                        timeBadgeHtml = `<span id="badge-${name}-${cleanItemName}" data-timer-comp="${name}" data-timer-item="${task}" class="live-service-timer text-[10px] text-orange-600 bg-orange-50 px-2 py-0.5 rounded font-black animate-pulse border border-orange-100">${formattedTime}</span>`;
                         actionBtnHtml = `
-                            <button type="button" onclick="pauseServiceTimer('${name}', '${t}')" class="text-xs bg-orange-500 hover:bg-orange-600 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider mr-1"><i class="fa-solid fa-pause"></i> Pausar</button>
-                            <button type="button" onclick="stopServiceTimer('${name}', '${t}')" class="text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-stop mr-1"></i> Encerrar</button>
+                            <button type="button" onclick="pauseServiceTimer('${name}', '${task}')" class="text-xs bg-orange-500 hover:bg-orange-600 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider mr-1"><i class="fa-solid fa-pause"></i> Pausar</button>
+                            <button type="button" onclick="stopServiceTimer('${name}', '${task}')" class="text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-stop mr-1"></i> Encerrar</button>
                         `;
                     } else if (isPaused) {
                         const pausedSecs = parseInt(pausedTimeStr, 10);
@@ -555,20 +559,21 @@
                         const pSec = pausedSecs % 60;
                         timeBadgeHtml = `<span id="badge-${name}-${cleanItemName}" class="text-[10px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded font-black border border-slate-200">${pMin}:${pSec.toString().padStart(2, '0')}</span>`;
                         actionBtnHtml = `
-                            <button type="button" onclick="resumeServiceTimer('${name}', '${t}')" class="text-xs bg-turbo-indigo hover:bg-indigo-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider mr-1"><i class="fa-solid fa-play"></i> Retomar</button>
-                            <button type="button" onclick="stopServiceTimer('${name}', '${t}')" class="text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-stop mr-1"></i> Encerrar</button>
+                            <button type="button" onclick="resumeServiceTimer('${name}', '${task}')" class="text-xs bg-turbo-indigo hover:bg-indigo-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider mr-1"><i class="fa-solid fa-play"></i> Retomar</button>
+                            <button type="button" onclick="stopServiceTimer('${name}', '${task}')" class="text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-stop mr-1"></i> Encerrar</button>
                         `;
                     } else {
-                        actionBtnHtml = `<button type="button" onclick="startServiceTimer('${name}', '${t}')" class="text-xs bg-turbo-indigo hover:bg-indigo-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-play mr-1"></i> Iniciar</button>`;
+                        if (receipt) timeBadgeHtml = '<span class="text-xs font-bold text-slate-600">0:00</span>';
+                        actionBtnHtml = `<button type="button" onclick="startServiceTimer('${name}', '${task}')" class="text-xs bg-turbo-indigo hover:bg-indigo-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-play mr-1"></i> Iniciar</button>`;
                     }
 
                     return `
-                        <div class="flex items-center justify-between py-2 border-b border-slate-50 last:border-0 hover:bg-slate-50/50 px-2 rounded-lg transition">
+                        <div class="flex flex-wrap items-center justify-between gap-2 py-2 ${receipt ? 'mt-3 px-3 border border-amber-200 bg-white' : 'border-b border-slate-50 last:border-0 hover:bg-slate-50/50 px-2'} rounded-lg transition">
                             <div class="flex items-center space-x-3">
-                                <label class="flex items-center space-x-3 cursor-pointer group">
+                                ${receipt ? '<span class="text-xs font-bold text-slate-800">Tempo da conferência</span>' : `<label class="flex items-center space-x-3 cursor-pointer group">
                                     <input type="checkbox" ${isSent ? 'disabled' : ''} ${savedLog ? 'checked' : ''} class="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600" data-service="${t}">
                                     <span class="text-xs font-bold text-slate-500 group-hover:text-slate-800 transition uppercase">${t}</span>
-                                </label>
+                                </label>`}
                             </div>
                             <div class="flex items-center space-x-2">
                                 ${timeBadgeHtml}
@@ -597,11 +602,11 @@
                             <span class="text-[10px] font-black uppercase px-4 py-1.5 ${badgeColor} text-white rounded-full">${badgeText}</span>
                         </div>
                         ${!canMove ? '<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-3">Os serviços estão liberados. Valide o checklist 3 do Caracol acima para encaminhar a CT.</p>' : ''}
-                        ${CoreInspection.render(selectedOS, name)}
+                        ${CoreInspection.render(selectedOS, name, receipt ? itemHtml : '')}
                         ${retraBannerHtml}
                         ${Rework.render(name, !isSent, false)}
                         <div class="flex-grow overflow-y-auto max-h-[300px] pr-1">
-                            ${itemHtml}
+                            ${receipt ? '' : itemHtml}
                         </div>
                         <div class="mt-4 pt-4 border-t grid grid-cols-2 gap-2">
                             <div class="col-span-2">${ProductionFlow.render(name, !isSent && canMove)}</div>
@@ -692,9 +697,10 @@
 
         // PARA O CRONÔMETRO E PERSISTE O TEMPO DECORRIDO NO SUPABASE
         async function stopServiceTimer(componentName, serviceName) {
-            if (!selectedOS) return;
-            const timerKey = `timer_${selectedOS.id}_${componentName}_${serviceName}`;
-            const pausedKey = `timer_paused_${selectedOS.id}_${componentName}_${serviceName}`;
+            const order = selectedOS;
+            if (!order) return;
+            const timerKey = `timer_${order.id}_${componentName}_${serviceName}`;
+            const pausedKey = `timer_paused_${order.id}_${componentName}_${serviceName}`;
             
             const startTimeStr = localStorage.getItem(timerKey);
             const pausedTimeStr = localStorage.getItem(pausedKey);
@@ -717,18 +723,15 @@
             const durationSeconds = Math.max(1, activeElapsed + pausedTime);
 
             let trackingData = [];
-            const trackingList = selectedOS.full_tracking || selectedOS.tracking || [];
+            const trackingList = order.full_tracking || order.tracking || [];
             const trk = trackingList.find(t => (t.component === componentName || t.component_name === componentName));
 
             if (trk && trk.tracking_data) {
                 trackingData = typeof trk.tracking_data === 'string' ? JSON.parse(trk.tracking_data) : trk.tracking_data;
             }
 
-            // Remove log antigo desse serviço
-            trackingData = trackingData.filter(log => log.service !== serviceName);
-
-            // Adiciona o novo log
-            trackingData.push({
+            const receiptId = CoreInspection.receiptForTask(serviceName);
+            const timeLog = {
                 service: serviceName,
                 start_time: startTime.toISOString(),
                 end_time: endTime.toISOString(),
@@ -736,11 +739,20 @@
                 user_id: (await supabaseClient.auth.getSession()).data?.session?.user?.id || null,
                 user_name: (await supabaseClient.auth.getSession()).data?.session?.user?.user_metadata?.name || null,
                 sector: window.location.pathname.split('/').pop().replace('.html', '').toUpperCase()
-            });
+            };
 
-            const osId = selectedOS.service_order_id || selectedOS.id;
+            const osId = order.service_order_id || order.id;
 
             try {
+                if (receiptId) {
+                    trk.tracking_data = await CoreInspection.saveTime(supabaseClient, osId, receiptId, timeLog);
+                    localStorage.removeItem(timerKey);
+                    localStorage.removeItem(pausedKey);
+                    renderComponents();
+                    return;
+                }
+                trackingData = trackingData.filter(log => log.service !== serviceName);
+                trackingData.push(timeLog);
                 const { error } = await supabaseClient
                     .from('component_tracking')
                     .upsert({
@@ -787,7 +799,7 @@
                 }
             } catch (e) {
                 console.error(e);
-                alert("Erro de conexão ao salvar tempo.");
+                alert("Não foi possível salvar o tempo: " + (e.message || 'tente novamente.'));
             }
         }
 
