@@ -21,6 +21,7 @@ const Rework = {
         catch { return null; }
     },
     eventText(event) {
+        if (event.action === 'ROTEAMENTO ENTRE SETORES' && window.ProductionFlow) return window.ProductionFlow.historyDetails(event);
         try { const data = JSON.parse(event.details); if (data && typeof data === 'object' && data.kind) return event.description || event.details; } catch {}
         return event.details || event.description || '';
     },

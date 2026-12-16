@@ -220,26 +220,38 @@ function order() { return { triage_parts: tables.checklist_analysis_general, pur
     let reloads = 0;
     context.alert = value => alerts.push(value);
     context.location = { reload(){reloads++;} };
-    flow.requestTransferObservation = async () => null;
+    flow.requestTransferDetails = async () => null;
     const beforeCancel = JSON.stringify(tables);
     await flow.send('CCO', 'SOLDA');
     assert.equal(JSON.stringify(tables),beforeCancel,'cancelar não movimenta nem grava');
-    flow.requestTransferObservation = async () => '  Fazer faceamento.\nConferir <folga>.  ';
+    flow.requestTransferDetails = async () => ({ isRework: true, observation: '  Fazer faceamento.\nConferir <folga>.  ' });
     await flow.send('CCO','SOLDA');
     const cco = tables.component_tracking[0];
     assert.equal(cco.current_stage,'SOLDA');
     assert.equal(cco.tracking_data[0].duration_seconds,47);
     assert.equal(cco.tracking_data.at(-1).observation,'Fazer faceamento.\nConferir <folga>.');
-    assert.match(tables.history_events.at(-1).details,/Observação: Fazer faceamento/);
+    assert.equal(cco.tracking_data.at(-1).is_rework,true);
+    const history = tables.history_events.at(-1);
+    assert.deepEqual(JSON.parse(history.details), {
+        kind:'production_transfer', component:'CCO', from:'BANCADA', to:'SOLDA', is_rework:true,
+        observation:'Fazer faceamento.\nConferir <folga>.'
+    });
+    assert.equal(history.user_id,'operator');
+    assert.match(flow.historyDetails(history),/Retrabalho: Sim\. Observação: Fazer faceamento/);
+    assert.equal(flow.historyDetails({details:'Observação anterior'}),'Observação anterior');
     const incoming = flow.renderIncomingObservation(order(),'CCO','SOLDA');
     assert.match(incoming,/Observação de Bancada/);
     assert.match(incoming,/Conferir &lt;folga&gt;/);
     assert.equal(flow.renderIncomingObservation(order(),'CCO','BANCADA'),'');
     assert.equal(flow.renderIncomingObservation(order(),'CT','SOLDA'),'');
     sector = 'SOLDA';
-    flow.requestTransferObservation = async () => '';
+    flow.requestTransferDetails = async () => ({ isRework: false, observation: '' });
     await flow.send('CCO','BANCADA');
     assert.equal(cco.current_stage,'BANCADA','campo vazio permite encaminhar');
+    assert.equal(cco.tracking_data.at(-1).is_rework,false);
+    assert.equal(JSON.parse(tables.history_events.at(-1).details).is_rework,false);
+    assert.equal(JSON.parse(tables.history_events.at(-1).details).observation,null);
+    assert.equal(flow.historyDetails(tables.history_events.at(-1)),'Retrabalho: Não.');
     assert.equal(flow.renderIncomingObservation(order(),'CCO','BANCADA'),'','nota antiga não reaparece na próxima transferência');
     assert.match(cco.tracking_data.at(-2).observation,/faceamento/);
     assert.equal(reloads,2);

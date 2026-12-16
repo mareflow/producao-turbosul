@@ -45,7 +45,10 @@ begin
   begin
     perform public.inspect_new_core(v_id,v_first,true,'correto');raise exception 'FALHOU: aprovação antiga liberou reposição';
   exception when others then if sqlerrm not like 'O recebimento mudou%' then raise;end if;end;
-  perform public.inspect_new_core(v_id,v_second,true,'TESTE: aplicação e condições corretas');
+  perform public.inspect_new_core(v_id,v_second,true,'TESTE: aplicação e condições corretas',false);
+  if not (public.inspect_new_core(v_id,v_second,true,'TESTE: repetição',true)->>'alreadyReviewed')::boolean then raise exception 'Falha: aprovação repetida';end if;
+  if not exists(select 1 from public.component_tracking t cross join lateral jsonb_array_elements(t.tracking_data) e where t.service_order_id=v_id and t.component_name='CONJUNTO ROTATIVO' and e->>'receipt_id'=v_second::text and e->'is_rework'='false'::jsonb) then raise exception 'Falha: classificação da transferência ausente no rastreio';end if;
+  if (select count(*) from public.history_events where service_order_id=v_id and action='CONFERÊNCIA DO CONJUNTO NOVO APROVADA' and details::jsonb->>'receipt_id'=v_second::text and details::jsonb->'is_rework'='false'::jsonb)<>1 then raise exception 'Falha: classificação da transferência ausente ou repetida no histórico';end if;
   if (select count(*) from public.component_tracking where service_order_id=v_id and component_name in ('EIXO','ROTOR','CCE','CONJUNTO ROTATIVO') and current_stage='MONTAGEM')<>4 then raise exception 'Falha: aprovação não liberou montagem';end if;
   if not exists(select 1 from public.component_tracking t cross join lateral jsonb_array_elements(t.tracking_data) e where t.service_order_id=v_id and t.component_name='CONJUNTO ROTATIVO' and e->>'result'='REPROVADO' and e->>'note'=v_note) then raise exception 'Falha: perdeu não conformidade antiga';end if;
   if (select count(*) from public.history_events where service_order_id=v_id and (details like '%'||v_first::text||'%' or details like '%'||v_second::text||'%') and action='NÃO CONFORMIDADE DO CONJUNTO NOVO')<>1 then raise exception 'Falha: duplicou não conformidade';end if;

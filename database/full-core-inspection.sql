@@ -40,7 +40,7 @@ begin
 end;
 $$;
 
-create or replace function public.inspect_new_core(p_order uuid,p_receipt uuid,p_approved boolean,p_note text)
+create or replace function public.inspect_new_core(p_order uuid,p_receipt uuid,p_approved boolean,p_note text,p_is_rework boolean)
 returns jsonb language plpgsql security invoker set search_path = '' as $$
 declare
   v_order text; v_core public.component_tracking%rowtype; v_receipt jsonb; v_review jsonb;
@@ -68,6 +68,9 @@ begin
   if (select count(*) from public.triage_parts where service_order_id=p_order and part_name in ('EIXO','ROTOR','CCE') and availability='STOCK' and is_resolved=true)<>3 then raise exception 'Aguarde a baixa física do conjunto completo.'; end if;
   if exists(select 1 from public.component_tracking where service_order_id=p_order and component_name in ('EIXO','ROTOR','CCE','CONJUNTO ROTATIVO') and rework_start_time is not null) then raise exception 'Finalize o retrabalho do conjunto antes da conferência.'; end if;
   v_log:=jsonb_build_object('action','CONFERENCIA_CONJUNTO_NOVO','receipt_id',p_receipt,'result',v_result,'note',trim(p_note),'timestamp',v_now,'sector','BANCADA','user_id',auth.uid());
+  if p_approved and p_is_rework is not null then
+    v_log:=v_log||jsonb_build_object('is_rework',p_is_rework,'component','CONJUNTO ROTATIVO','from','BANCADA','to',v_target);
+  end if;
   select jsonb_agg(to_jsonb(t)) into v_rows from public.triage_parts t where service_order_id=p_order and part_name in ('EIXO','ROTOR','CCE');
   update public.component_tracking set current_stage=v_target,current_sector=v_target,
     status=case when p_approved then 'CONJUNTO NOVO APROVADO' else 'NÃO CONFORME - AGUARDANDO REPOSIÇÃO' end,
@@ -80,11 +83,20 @@ begin
   end if;
   insert into public.history_events(service_order_id,user_id,action,description,details,timestamp)
     values(p_order,auth.uid(),case when p_approved then 'CONFERÊNCIA DO CONJUNTO NOVO APROVADA' else 'NÃO CONFORMIDADE DO CONJUNTO NOVO' end,
-      'Conjunto FULL: '||v_result||'. '||trim(p_note)||case when p_approved then ' Liberado para Montagem.' else ' Nova solicitação de reposição aberta na Triagem; definir compra ou estoque.' end,
+      'Conjunto FULL: '||v_result||'. '||trim(p_note)||case when p_approved then ' Liberado para Montagem.' else ' Nova solicitação de reposição aberta na Triagem; definir compra ou estoque.' end||
+      case when p_approved and p_is_rework is not null then ' Retrabalho: '||case when p_is_rework then 'Sim.' else 'Não.' end else '' end,
       (v_log||jsonb_build_object('kind','new_core_inspection','previous_requests',v_rows,'replacement_requested',not p_approved))::text,v_now);
   return jsonb_build_object('result',v_result,'stage',v_target);
 end;
 $$;
+
+create or replace function public.inspect_new_core(p_order uuid,p_receipt uuid,p_approved boolean,p_note text)
+returns jsonb language sql security invoker set search_path = '' as $$
+  select public.inspect_new_core(p_order,p_receipt,p_approved,p_note,null::boolean);
+$$;
+
+revoke all on function public.inspect_new_core(uuid,uuid,boolean,text,boolean) from public,anon;
+grant execute on function public.inspect_new_core(uuid,uuid,boolean,text,boolean) to authenticated;
 
 revoke all on function public.receive_new_core(uuid) from public,anon;
 revoke all on function public.inspect_new_core(uuid,uuid,boolean,text) from public,anon;

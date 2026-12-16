@@ -88,10 +88,13 @@ const CoreInspection = {
             throw new Error('Finalize os cronômetros do conjunto antes de concluir a conferência.');
         }
         if (!approved && !confirm('Registrar a não conformidade e abrir uma solicitação de reposição na Triagem? O motivo ficará no histórico da peça.')) return false;
-        const observation = approved ? await ProductionFlow.requestTransferObservation(this.component, 'MONTAGEM') : '';
-        if (observation === null || Rework.context().id !== ctx.id) return false;
+        const transfer = approved ? await ProductionFlow.requestTransferDetails(this.component, 'MONTAGEM') : {};
+        const current = Rework.context();
+        if (transfer === null || current.id !== ctx.id || current.sector !== ctx.sector) return false;
+        const { observation, isRework } = transfer;
         const inspectionNote = observation ? note + '\nObservação para Montagem: ' + observation : note;
-        const {error:failure} = await Rework.client().rpc('inspect_new_core',{p_order:ctx.id,p_receipt:panel.dataset.receipt,p_approved:approved,p_note:inspectionNote});
+        const {error:failure} = await Rework.client().rpc('inspect_new_core',{p_order:ctx.id,p_receipt:panel.dataset.receipt,p_approved:approved,p_note:inspectionNote,
+            ...(approved ? { p_is_rework: isRework } : {})});
         if (failure) throw failure;
         this.drafts.delete(panel.dataset.receipt);
         alert(approved ? 'Conjunto aprovado e encaminhado à Montagem.' : 'Não conformidade registrada. Reposição pendente na Triagem.');

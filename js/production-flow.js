@@ -208,7 +208,7 @@ const ProductionFlow = {
             <p class="mt-1 break-words whitespace-pre-wrap">${this.escape(observation)}</p>
         </aside>`;
     },
-    requestTransferObservation(component, target) {
+    requestTransferDetails(component, target) {
         if (document.querySelector('[data-transfer-dialog]')) return Promise.resolve(null);
         return new Promise(resolve => {
             const dialog = document.createElement('dialog');
@@ -217,24 +217,54 @@ const ProductionFlow = {
             dialog.className = 'w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-6 text-slate-800 shadow-2xl backdrop:bg-slate-900/60';
             dialog.innerHTML = `<form>
                 <h3 id="transfer-dialog-title" class="font-black text-lg">Encaminhar ${this.escape(this.component(component))} para ${this.escape(this.sectorLabel(target))}</h3>
-                <label class="block mt-4 text-sm font-bold">Observação para o próximo setor <span class="font-normal text-slate-500">(opcional)</span>
-                    <textarea rows="3" autofocus class="block mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm font-normal" placeholder="Ex.: Fazer faceamento antes de liberar"></textarea>
+                <fieldset class="mt-4">
+                    <legend class="text-sm font-bold">É retrabalho? <span class="font-normal text-slate-500">(obrigatório)</span></legend>
+                    <div class="flex gap-5 mt-2 text-sm">
+                        <label class="flex items-center gap-2"><input type="radio" name="transfer-rework" value="yes" required autofocus> Sim</label>
+                        <label class="flex items-center gap-2"><input type="radio" name="transfer-rework" value="no" required> Não</label>
+                    </div>
+                </fieldset>
+                <label data-transfer-observation hidden class="mt-4 text-sm font-bold">Observação para o próximo setor <span class="font-normal text-slate-500">(opcional)</span>
+                    <textarea rows="3" class="block mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm font-normal" placeholder="Ex.: Fazer faceamento antes de liberar"></textarea>
                 </label>
                 <div class="mt-5 flex flex-wrap justify-end gap-2">
                     <button type="button" data-transfer-cancel class="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold">Cancelar</button>
-                    <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Encaminhar</button>
+                    <button type="submit" disabled class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Encaminhar</button>
                 </div>
             </form>`;
-            const finish = observation => { dialog.close(); dialog.remove(); resolve(observation); };
+            const finish = transfer => { dialog.close(); dialog.remove(); resolve(transfer); };
+            const form = dialog.querySelector('form');
+            const observationField = form.querySelector('[data-transfer-observation]');
+            const submit = form.querySelector('button[type=submit]');
+            form.querySelector('fieldset').addEventListener('change', () => {
+                observationField.hidden = false;
+                observationField.classList.add('block');
+                submit.disabled = false;
+            });
             dialog.querySelector('[data-transfer-cancel]').onclick = () => finish(null);
             dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
-            dialog.querySelector('form').onsubmit = event => {
+            form.onsubmit = event => {
                 event.preventDefault();
-                finish(dialog.querySelector('textarea').value.trim());
+                const selected = form.querySelector('input[name=transfer-rework]:checked');
+                if (!selected) return;
+                finish({ isRework: selected.value === 'yes', observation: form.querySelector('textarea').value.trim() });
             };
             document.body.append(dialog);
             dialog.showModal();
         });
+    },
+    historyDetails(event) {
+        if (event.details) {
+            try {
+                const data = JSON.parse(event.details);
+                if (data?.kind === 'production_transfer' && typeof data.is_rework === 'boolean') {
+                    const classification = 'Retrabalho: ' + (data.is_rework ? 'Sim.' : 'Não.');
+                    return classification + (data.observation ? ' Observação: ' + data.observation : '');
+                }
+                if (data?.kind === 'new_core_inspection') return event.description || event.details;
+            } catch {}
+        }
+        return event.details || event.description || '';
     },
     render(component, enabled = true) {
         const ctx = Rework.context();
@@ -300,6 +330,8 @@ const ProductionFlow = {
         }
         const note = String(options.note || '').trim();
         const observation = String(options.observation || '').trim();
+        const classification = typeof options.isRework === 'boolean' ? { is_rework: options.isRework } : {};
+        const movementComponent = grouped ? 'CONJUNTO ROTATIVO' : name;
         const now = new Date().toISOString();
         const payload = names.map(part => {
             const existing = tracking.find(t => t.component_name === part);
@@ -309,7 +341,7 @@ const ProductionFlow = {
                     ? (this.balanceFinished(current) ? 'BALANCEADO' : 'Aguardando') : options.status || 'Aguardando',
                 executed_services: [...new Set([...(existing?.executed_services || []), ...(options.services || []),
                     ...(grouped && target === 'BALANCEAMENTO' && !newCore ? ['Montagem de Núcleo'] : [])])],
-                tracking_data: [...logs, { action: 'ROTEAMENTO', from: existing?.current_stage || sector, to: target, ...(note ? {reason:note} : {}), ...(observation ? {observation} : {}), timestamp: now }],
+                tracking_data: [...logs, { action: 'ROTEAMENTO', from: existing?.current_stage || sector, to: target, ...(note ? {reason:note} : {}), ...(observation ? {observation} : {}), ...classification, timestamp: now }],
                 last_update: now };
         });
         const entirePiece = tracking.find(t => t.component_name === 'PEÇA INTEIRA');
@@ -323,10 +355,13 @@ const ProductionFlow = {
         const { error: orderError } = await client.from('service_orders').update({ status, updated_at: now }).eq('id', id);
         if (orderError) throw orderError;
         const { data: { session } } = await client.auth.getSession();
-        const route = `${grouped ? 'CONJUNTO ROTATIVO' : name}: ${sector} → ${target}.`;
+        const route = `${movementComponent}: ${sector} → ${target}.`;
+        const details = classification.is_rework !== undefined
+            ? JSON.stringify({ kind: 'production_transfer', component: movementComponent, from: sector, to: target, ...classification, observation: observation || null })
+            : observation ? route + ' Observação: ' + observation : null;
         const { error: historyError } = await client.from('history_events').insert({ service_order_id: id, user_id: session?.user?.id || null,
             action: 'ROTEAMENTO ENTRE SETORES', description: route + (note ? ' Motivo: ' + note : ''),
-            ...(observation ? { details: route + ' Observação: ' + observation } : {}), timestamp: now });
+            ...(details ? { details } : {}), timestamp: now });
         if (historyError) throw historyError;
         return true;
     },
@@ -335,11 +370,11 @@ const ProductionFlow = {
         if (!id || this.pendingTransfers.has(id)) return;
         this.pendingTransfers.add(id);
         try {
-            const observation = await this.requestTransferObservation(component, target);
-            if (observation === null) return;
+            const transfer = await this.requestTransferDetails(component, target);
+            if (transfer === null) return;
             const current = Rework.context();
             if (current.id !== id || current.sector !== sector) throw new Error('Selecione novamente a O.S. para encaminhar.');
-            if (await this.move(component, target, { ...options, observation })) {
+            if (await this.move(component, target, { ...options, ...transfer })) {
                 alert('Peça encaminhada para ' + this.sectorLabel(target) + '.');
                 location.reload();
             }
