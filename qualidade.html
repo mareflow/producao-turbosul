@@ -97,6 +97,8 @@
                     <i class="fa-solid fa-magnifying-glass absolute right-[-20px] bottom-[-20px] text-white opacity-10 text-9xl"></i>
                 </div>
 
+                <div id="quality-transfer-note" hidden></div>
+
                 <!-- CHECKLISTS (ABAS) -->
                 <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
                     <div class="p-4 border-b bg-slate-50 flex space-x-8 overflow-x-auto">
@@ -137,6 +139,20 @@
                                     <h4 id="serial-number" class="text-sm font-black text-slate-800 uppercase">GERANDO...</h4>
                                 </div>
                             </div>
+
+                            <section id="quality-inspection-timer" aria-labelledby="quality-timer-title" class="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4">
+                                <div>
+                                    <h3 id="quality-timer-title" class="text-sm font-bold text-slate-800">Tempo da inspeção técnica final</h3>
+                                    <output id="quality-inspection-clock" aria-label="Tempo decorrido" class="mt-1 block font-mono text-2xl font-bold tabular-nums text-blue-800">00:00:00</output>
+                                    <p id="quality-inspection-timer-status" role="status" class="text-xs text-slate-600">Pronto para iniciar</p>
+                                </div>
+                                <div class="flex flex-wrap gap-2 text-xs font-bold">
+                                    <button type="button" data-inspection-timer="start" class="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50">Iniciar</button>
+                                    <button type="button" data-inspection-timer="pause" class="rounded-lg bg-amber-100 px-4 py-2 text-amber-950 disabled:opacity-50" hidden>Pausar</button>
+                                    <button type="button" data-inspection-timer="resume" class="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50" hidden>Retomar</button>
+                                    <button type="button" data-inspection-timer="finish" class="rounded-lg bg-emerald-700 px-4 py-2 text-white disabled:opacity-50" hidden>Encerrar</button>
+                                </div>
+                            </section>
 
                             <div id="quality-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <!-- Preenchido via JS -->

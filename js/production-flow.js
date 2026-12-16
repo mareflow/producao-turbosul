@@ -4,6 +4,11 @@ const ProductionFlow = {
     fullParts: ['EIXO', 'ROTOR', 'CCE'],
     sectors: ['DESMONTAGEM', 'RETIFICA', 'SOLDA', 'METROLOGIA', 'BANCADA', 'BALANCEAMENTO', 'MONTAGEM'],
     normalize(value) { return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase(); },
+    pendingTransfers: new Set(),
+    escape(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); },
+    sectorLabel(sector) {
+        return ({DESMONTAGEM:'Desmontagem',RETIFICA:'Retífica',SOLDA:'Solda',METROLOGIA:'Metrologia',BANCADA:'Bancada',BALANCEAMENTO:'Balanceamento',MONTAGEM:'Montagem',QUALIDADE:'Qualidade'})[sector] || sector;
+    },
     isClosed(order) {
         return ['FINALIZADO', 'FINALIZADA', 'CONCLUIDO', 'CONCLUIDA', 'ENTREGUE', 'CANCELADO', 'CANCELADA', 'ARQUIVADO', 'ARQUIVADA'].includes(this.normalize(order.status));
     },
@@ -132,7 +137,7 @@ const ProductionFlow = {
     inspectionBanner(order, component) {
         const name = this.component(component);
         if (![...this.fullNames(), 'PEÇA INTEIRA'].includes(name) || !this.isNew(order)) return '';
-        const state = this.coreInspection(order), e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        const state = this.coreInspection(order), e = this.escape;
         return (state.receipt && !state.review ? '<p class="mb-3 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold">Conjunto novo: conferência obrigatória na Bancada antes da Montagem.</p>' : '') +
             (state.failures.length ? '<details class="mb-3 p-3 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs"><summary class="font-bold cursor-pointer">Não conformidades do conjunto: '+state.failures.length+'</summary>'+state.failures.map(log => '<p class="mt-2">'+e(new Date(log.timestamp).toLocaleString('pt-BR'))+' — '+e(log.note)+'</p>').join('')+'</details>' : '');
     },
@@ -186,6 +191,50 @@ const ProductionFlow = {
         const name = this.component(component);
         if (this.isNew(order) && (this.fullNames().includes(name) || name === 'PEÇA INTEIRA') && !this.coreInspection(order).approved) return [];
         return this.sectors.filter(s => s !== sector && (s !== 'BALANCEAMENTO' || this.canEnterBalance(component, sector, order)));
+    },
+    renderIncomingObservation(order, component, sector) {
+        const name = this.component(component);
+        const destination = this.normalize(sector);
+        const part = (order.full_tracking || order.tracking || []).find(row => this.component(row.component_name) === name);
+        if (!part || this.normalize(part.current_stage || part.current_sector) !== destination) return '';
+        const arrival = [...this.logs(part)].reverse().find(log => ['ROTEAMENTO','RECEBIMENTO_CONJUNTO_NOVO','CONFERENCIA_CONJUNTO_NOVO'].includes(log?.action));
+        if (!arrival) return '';
+        const fromInspection = arrival.action === 'CONFERENCIA_CONJUNTO_NOVO' && arrival.result === 'APROVADO' && destination === 'MONTAGEM';
+        const observation = fromInspection ? arrival.note : this.normalize(arrival.to) === destination ? arrival.observation : '';
+        if (!String(observation || '').trim()) return '';
+        const label = fromInspection ? 'Conferência da Bancada' : 'Observação de ' + this.sectorLabel(arrival.from);
+        return `<aside class="w-full my-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-left text-xs text-amber-950" data-incoming-observation>
+            <strong>${this.escape(label)}</strong>
+            <p class="mt-1 break-words whitespace-pre-wrap">${this.escape(observation)}</p>
+        </aside>`;
+    },
+    requestTransferObservation(component, target) {
+        if (document.querySelector('[data-transfer-dialog]')) return Promise.resolve(null);
+        return new Promise(resolve => {
+            const dialog = document.createElement('dialog');
+            dialog.dataset.transferDialog = '';
+            dialog.setAttribute('aria-labelledby', 'transfer-dialog-title');
+            dialog.className = 'w-[calc(100%-2rem)] max-w-md rounded-2xl bg-white p-6 text-slate-800 shadow-2xl backdrop:bg-slate-900/60';
+            dialog.innerHTML = `<form>
+                <h3 id="transfer-dialog-title" class="font-black text-lg">Encaminhar ${this.escape(this.component(component))} para ${this.escape(this.sectorLabel(target))}</h3>
+                <label class="block mt-4 text-sm font-bold">Observação para o próximo setor <span class="font-normal text-slate-500">(opcional)</span>
+                    <textarea rows="3" autofocus class="block mt-2 w-full rounded-lg border border-slate-300 p-3 text-sm font-normal" placeholder="Ex.: Fazer faceamento antes de liberar"></textarea>
+                </label>
+                <div class="mt-5 flex flex-wrap justify-end gap-2">
+                    <button type="button" data-transfer-cancel class="rounded-lg border border-slate-200 px-4 py-2 text-sm font-bold">Cancelar</button>
+                    <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white">Encaminhar</button>
+                </div>
+            </form>`;
+            const finish = observation => { dialog.close(); dialog.remove(); resolve(observation); };
+            dialog.querySelector('[data-transfer-cancel]').onclick = () => finish(null);
+            dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+            dialog.querySelector('form').onsubmit = event => {
+                event.preventDefault();
+                finish(dialog.querySelector('textarea').value.trim());
+            };
+            document.body.append(dialog);
+            dialog.showModal();
+        });
     },
     render(component, enabled = true) {
         const ctx = Rework.context();
@@ -250,6 +299,7 @@ const ProductionFlow = {
             }
         }
         const note = String(options.note || '').trim();
+        const observation = String(options.observation || '').trim();
         const now = new Date().toISOString();
         const payload = names.map(part => {
             const existing = tracking.find(t => t.component_name === part);
@@ -259,11 +309,13 @@ const ProductionFlow = {
                     ? (this.balanceFinished(current) ? 'BALANCEADO' : 'Aguardando') : options.status || 'Aguardando',
                 executed_services: [...new Set([...(existing?.executed_services || []), ...(options.services || []),
                     ...(grouped && target === 'BALANCEAMENTO' && !newCore ? ['Montagem de Núcleo'] : [])])],
-                tracking_data: [...logs, { action: 'ROTEAMENTO', from: existing?.current_stage || sector, to: target, ...(note ? {reason:note} : {}), timestamp: now }],
+                tracking_data: [...logs, { action: 'ROTEAMENTO', from: existing?.current_stage || sector, to: target, ...(note ? {reason:note} : {}), ...(observation ? {observation} : {}), timestamp: now }],
                 last_update: now };
         });
-        if (!whole && tracking.some(t => t.component_name === 'PEÇA INTEIRA') && this.sectors.includes(target)) {
-            payload.push({ service_order_id: id, component_name: 'PEÇA INTEIRA', current_stage: 'REABERTA', current_sector: null, status: 'Revisão de componentes', last_update: now });
+        const entirePiece = tracking.find(t => t.component_name === 'PEÇA INTEIRA');
+        if (!whole && entirePiece && this.sectors.includes(target)) {
+            payload.push({ service_order_id: id, component_name: 'PEÇA INTEIRA', current_stage: 'REABERTA', current_sector: null, status: 'Revisão de componentes',
+                tracking_data: this.logs(entirePiece), executed_services: entirePiece.executed_services || [], last_update: now });
         }
         const { error } = await client.from('component_tracking').upsert(payload, { onConflict: 'service_order_id,component_name' });
         if (error) throw error;
@@ -271,15 +323,28 @@ const ProductionFlow = {
         const { error: orderError } = await client.from('service_orders').update({ status, updated_at: now }).eq('id', id);
         if (orderError) throw orderError;
         const { data: { session } } = await client.auth.getSession();
+        const route = `${grouped ? 'CONJUNTO ROTATIVO' : name}: ${sector} → ${target}.`;
         const { error: historyError } = await client.from('history_events').insert({ service_order_id: id, user_id: session?.user?.id || null,
-            action: 'ROTEAMENTO ENTRE SETORES', description: `${grouped ? 'CONJUNTO ROTATIVO' : name}: ${sector} → ${target}.${note ? ' Motivo: '+note : ''}`, timestamp: now });
+            action: 'ROTEAMENTO ENTRE SETORES', description: route + (note ? ' Motivo: ' + note : ''),
+            ...(observation ? { details: route + ' Observação: ' + observation } : {}), timestamp: now });
         if (historyError) throw historyError;
         return true;
     },
-    async send(component, target, options) {
+    async send(component, target, options = {}) {
+        const { id, sector } = Rework.context();
+        if (!id || this.pendingTransfers.has(id)) return;
+        this.pendingTransfers.add(id);
         try {
-            if (await this.move(component, target, options)) { alert('Peça encaminhada para ' + target + '.'); location.reload(); }
+            const observation = await this.requestTransferObservation(component, target);
+            if (observation === null) return;
+            const current = Rework.context();
+            if (current.id !== id || current.sector !== sector) throw new Error('Selecione novamente a O.S. para encaminhar.');
+            if (await this.move(component, target, { ...options, observation })) {
+                alert('Peça encaminhada para ' + this.sectorLabel(target) + '.');
+                location.reload();
+            }
         } catch (error) { alert('Não foi possível encaminhar: ' + error.message); }
+        finally { this.pendingTransfers.delete(id); }
     }
 };
 window.ProductionFlow = ProductionFlow;

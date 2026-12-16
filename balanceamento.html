@@ -661,6 +661,7 @@
                             
                             const moved = await ProductionFlow.move(name, targetStage, {
                                 note: `Reprovação técnica: ${motivo}. Tratativa: ${resolvido}`,
+                                observation: resolvido,
                                 status: targetStage === 'MONTAGEM' ? 'BALANCEADO' : 'Finalizado'
                             });
                             if (!moved) {

@@ -84,7 +84,8 @@ const Rework = {
         const ctx = this.context();
         if (!ctx.id) return '';
         if (!this.cache.has(ctx.id)) this.load(ctx.id).then(() => this.refresh()).catch(() => this.refresh());
-        return `${typeof ProductionFlow !== 'undefined' ? ProductionFlow.inspectionBanner(ctx.order || {}, component) : ''}<section data-rework-order="${this.escape(ctx.id)}" data-rework-sector="${this.escape(ctx.sector)}" data-rework-component="${this.escape(component)}" data-rework-enabled="${enabled}">
+        const incoming = typeof ProductionFlow !== 'undefined' ? ProductionFlow.renderIncomingObservation(ctx.order || {}, component, ctx.sector) : '';
+        return `${incoming}${typeof ProductionFlow !== 'undefined' ? ProductionFlow.inspectionBanner(ctx.order || {}, component) : ''}<section data-rework-order="${this.escape(ctx.id)}" data-rework-sector="${this.escape(ctx.sector)}" data-rework-component="${this.escape(component)}" data-rework-enabled="${enabled}">
             ${this.body(ctx.id, ctx.sector, component, enabled)}</section>${includeRouting && typeof ProductionFlow !== 'undefined' ? ProductionFlow.render(component, enabled) : ''}`;
     },
     body(id, sector, component, enabled) {

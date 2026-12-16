@@ -1,6 +1,6 @@
 // Auditoria, inspeção e resultado pertencem à entrada atual da O.S. na Qualidade.
 const QualityFlow = {
-    actions: {audit:'AUDITORIA DE QUALIDADE VALIDADA',final:'INSPEÇÃO FINAL VALIDADA',pending:'DECISÃO DE QUALIDADE PENDENTE',approved:'CONTROLE DE QUALIDADE APROVADO',rejected:'CONTROLE DE QUALIDADE REPROVADO'},
+    actions: {audit:'AUDITORIA DE QUALIDADE VALIDADA',final:'INSPEÇÃO FINAL VALIDADA',timer:'TEMPO DA INSPEÇÃO TÉCNICA FINAL',pending:'DECISÃO DE QUALIDADE PENDENTE',approved:'CONTROLE DE QUALIDADE APROVADO',rejected:'CONTROLE DE QUALIDADE REPROVADO'},
     id(order) { return order.service_order_id || order.os_id || order.id; },
     cycle(order) { return `${this.id(order)}:${order.updated_at || 'entrada-legada'}`; },
     parse(event) { try {return JSON.parse(event.details);} catch {return null;} },
@@ -27,6 +27,62 @@ const QualityFlow = {
     },
     assertCurrent(ctx,cycle) {
         if(ctx.order.status!=='Aguardando Controle de Qualidade'||ctx.cycle!==cycle)throw new Error('A O.S. mudou de etapa ou iniciou outra inspeção. Atualize a fila.');
+    },
+    inspectionTimer(events, cycle) {
+        for (const event of events) {
+            if (event.action !== this.actions.timer) continue;
+            const timer = this.parse(event);
+            if (timer?.kind === 'quality_inspection_timer' && timer.cycle === cycle) return { event, timer };
+        }
+        return null;
+    },
+    inspectionElapsed(timer, now = Date.now()) {
+        if (!timer) return 0;
+        return (timer.elapsed_ms || 0) + (timer.state === 'running' ? Math.max(0, now - Date.parse(timer.running_since)) : 0);
+    },
+    inspectionClock(elapsedMs) {
+        const seconds = Math.floor(elapsedMs / 1000);
+        return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+            .map(value => String(value).padStart(2, '0')).join(':');
+    },
+    async changeInspectionTimer(client, id, cycle, action) {
+        const [order, events] = await Promise.all([
+            this.checked(client.from('service_orders').select('id,status,updated_at').eq('id', id).maybeSingle()),
+            this.events(client, id, [this.actions.timer])
+        ]);
+        if (!order) throw new Error('O.S. não encontrada.');
+        this.assertCurrent({order, cycle:this.cycle(order)}, cycle);
+        const record = this.inspectionTimer(events, cycle);
+        const previous = record?.timer;
+        const now = new Date().toISOString();
+        const timer = previous ? {...previous} : {kind:'quality_inspection_timer', cycle, elapsed_ms:0, started_at:now};
+        let inspector;
+        if (action === 'start' && !previous) {
+            const auth = await client.auth.getSession();
+            inspector = auth.data?.session?.user;
+            if (auth.error || !inspector) throw new Error('Entre no sistema para iniciar a inspeção.');
+            timer.state = 'running';
+            timer.running_since = now;
+        } else if (action === 'resume' && previous?.state === 'paused') {
+            timer.state = 'running';
+            timer.running_since = now;
+        } else if ((action === 'pause' && previous?.state === 'running') ||
+            (action === 'finish' && ['running','paused'].includes(previous?.state))) {
+            timer.elapsed_ms = this.inspectionElapsed(previous, Date.parse(now));
+            timer.running_since = null;
+            timer.state = action === 'pause' ? 'paused' : 'finished';
+            if (action === 'finish') timer.ended_at = now;
+        } else if (action === 'finish' && previous?.state === 'finished') {
+            return record.event;
+        } else {
+            throw new Error('A contagem já mudou. Reabra a O.S. para atualizar o temporizador.');
+        }
+        const clock = this.inspectionClock(timer.elapsed_ms);
+        const title = {running:'Inspeção técnica final em andamento',paused:'Inspeção técnica final pausada',finished:'Tempo da inspeção técnica final registrado'}[timer.state];
+        const values = {action:this.actions.timer, description:title + ' (' + clock + ').', details:JSON.stringify(timer)};
+        const query = record ? client.from('history_events').update(values).eq('id', record.event.id).eq('details', record.event.details)
+            : client.from('history_events').insert({...values, service_order_id:id, user_id:inspector.id, timestamp:now});
+        return this.checked(query.select('*').single());
     },
     marker(ctx,kind) {return [...ctx.events].reverse().map(e=>this.parse(e)).find(d=>d?.kind===kind&&d.cycle===ctx.cycle);},
     auditValid(ctx) {
@@ -102,6 +158,8 @@ const QualityFlow = {
             this.assertCurrent(ctx,cycle);
             if(outcome==='APPROVED'&&(!this.finalValid(ctx)||!options.reviewed?.tab1||!options.reviewed?.tab2))throw new Error('Confira e salve as três etapas antes de aprovar a turbina.');
             if(outcome==='REJECTED'&&(!String(options.reason || '').trim()||options.destination!=='DESMONTAGEM'))throw new Error('Informe o motivo da reprovação. O destino da correção é Desmontagem.');
+            const timing = this.inspectionTimer(ctx.events, cycle);
+            if (timing && timing.timer.state !== 'finished') await this.changeInspectionTimer(client, id, cycle, 'finish');
             const auth=await client.auth.getSession();if(auth.error)throw auth.error;
             const token=crypto.randomUUID();
             details={kind:'quality_result',cycle,token,state:'pending',outcome,reason:String(options.reason || '').trim(),destination:outcome==='APPROVED'?'EXPEDICAO':options.destination,
@@ -120,7 +178,7 @@ const QualityFlow = {
                 if(routed)await ProductionFlow.setOrderStatus(client,id,'Em Produção',{},['Aguardando Controle de Qualidade','Em Produção']);
                 else {
                     this.assertCurrent(ctx,cycle);
-                    const moved=await ProductionFlow.move('PEÇA INTEIRA',details.destination,{note:`Reprovação da Qualidade: ${details.reason} [${details.token}]`});
+                    const moved=await ProductionFlow.move('PEÇA INTEIRA',details.destination,{note:`Reprovação da Qualidade: ${details.reason} [${details.token}]`, observation:details.reason});
                     if(!moved)throw new Error('Conclua o retrabalho antes de registrar o resultado.');
                 }
             }

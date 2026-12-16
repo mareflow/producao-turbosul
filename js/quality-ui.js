@@ -4,7 +4,33 @@ const qualityEscape=value=>Rework.escape(value);
 function qualityNotify(message){qualityEl('quality-feedback').textContent=message;qualityEl('quality-feedback').classList.remove('hidden');}
 function qualityReviewed(){return qualityState?.reviewed.tab1&&qualityState?.reviewed.tab2;}
 function qualityCanApprove(){return !!qualityState&&(qualityState.pending?qualityState.pending.outcome==='APPROVED':(qualityReviewed()&&qualityState.auditSaved&&qualityState.finalSaved&&qualityState.finalReviewed));}
+function paintQualityInspectionTimer(){
+    const panel = qualityEl('quality-inspection-timer');
+    if (!panel) return;
+    const state = qualityState;
+    const timer = state && QualityFlow.inspectionTimer(state.context.events, state.cycle)?.timer;
+    const elapsed = QualityFlow.inspectionClock(QualityFlow.inspectionElapsed(timer));
+    qualityEl('quality-inspection-clock').textContent = elapsed;
+    const status = {running:'Em andamento', paused:'Pausado', finished:'Tempo registrado'}[timer?.state] || 'Pronto para iniciar';
+    const label = qualityEl('quality-inspection-timer-status');
+    if (label.textContent !== status) label.textContent = status;
+    const actions = {running:['pause','finish'], paused:['resume','finish'], finished:[]}[timer?.state] || ['start'];
+    panel.querySelectorAll('[data-inspection-timer]').forEach(button => {
+        button.hidden = !actions.includes(button.dataset.inspectionTimer);
+        button.disabled = !state || !state.auditSaved || !!state.pending || qualityBusy;
+    });
+}
+async function setQualityInspectionTimer(action){
+    const state = qualityState;
+    if (!state?.auditSaved || state.pending || qualityBusy) return;
+    await qualityRun(async () => {
+        const saved = await QualityFlow.changeInspectionTimer(supabaseClient, state.id, state.cycle, action);
+        if (state !== qualityState || !saved) return;
+        state.context.events = state.context.events.filter(event => event.id !== saved.id).concat(saved);
+    });
+}
 function qualityButtons(){
+    paintQualityInspectionTimer();
     const ready=!!qualityState&&!qualityBusy;
     qualityEl('main-workspace').classList.toggle('pointer-events-none',qualityBusy||!!qualityState?.pending);
     qualityEl('btn-salvar-auditoria').disabled=!ready||!qualityReviewed();
@@ -26,6 +52,7 @@ async function qualityRun(callback){
         console.error(error);qualityNotify(error.message || 'Não foi possível salvar. Tente novamente.');
         if(qualityState)try{
             const ctx=await QualityFlow.load(supabaseClient,qualityState.id);
+            qualityState.context=ctx;
             qualityState.pending=[...ctx.events].reverse().map(e=>QualityFlow.parse(e)).find(d=>d?.kind==='quality_result'&&d.cycle===qualityState.cycle&&d.state==='pending');
         }catch(readError){console.error(readError);}
     }
@@ -35,6 +62,9 @@ async function selectOS(id){
     if(qualityBusy)return;
     const order=queueData.find(o=>QualityFlow.id(o)===id);if(!order)return;
     const token=++qualityLoadToken;selectedOS=order;qualityState=null;
+    const transfer = qualityEl('quality-transfer-note');
+    transfer.hidden = true;
+    transfer.textContent = '';
     document.querySelectorAll('#os-list > div').forEach(c=>c.classList.remove('os-card-selected'));
     qualityEl(`os-card-${id}`)?.classList.add('os-card-selected');
     qualityEl('welcome-screen').classList.add('hidden');qualityEl('main-workspace').classList.remove('hidden');
@@ -47,8 +77,16 @@ async function selectOS(id){
     document.querySelectorAll('.tab-button').forEach(e=>e.classList.toggle('tab-active',e.id==='quality-tab-tab1'));
     qualityEl('tab1').textContent='Carregando auditoria...';qualityEl('tab2').innerHTML='';qualityEl('quality-grid').innerHTML='';qualityButtons();
     try{
-        const ctx=await QualityFlow.load(supabaseClient,id);if(token!==qualityLoadToken)return;
+        const [ctx, incoming] = await Promise.all([
+            QualityFlow.load(supabaseClient,id),
+            supabaseClient.from('component_tracking').select('component_name,current_stage,tracking_data')
+                .eq('service_order_id',id).eq('component_name','PEÇA INTEIRA').maybeSingle()
+        ]);
+        if(token!==qualityLoadToken)return;
         QualityFlow.assertCurrent(ctx,QualityFlow.cycle(order));
+        if (incoming.error) transfer.textContent = 'Não foi possível consultar a observação da transferência.';
+        else if (incoming.data) transfer.innerHTML = ProductionFlow.renderIncomingObservation({tracking:[incoming.data]}, 'PEÇA INTEIRA', 'QUALIDADE');
+        transfer.hidden = !transfer.innerHTML;
         qualityState={id,cycle:ctx.cycle,context:ctx,reviewed:{tab1:false,tab2:false},auditSaved:QualityFlow.auditValid(ctx),finalSaved:QualityFlow.finalValid(ctx),finalReviewed:false};
         qualityState.pending=[...ctx.events].reverse().map(e=>QualityFlow.parse(e)).find(d=>d?.kind==='quality_result'&&d.cycle===ctx.cycle&&d.state==='pending');
         isAuditSaved=qualityState.auditSaved;
@@ -174,4 +212,11 @@ async function loadQualityMetrics(force=false){
             `<p class="p-3 border-b text-xs"><strong>${qualityEscape(names.get(event.service_order_id)||'O.S.')}</strong> • ${qualityEscape(new Date(event.timestamp).toLocaleString('pt-BR'))} • ${qualityEscape(event.result?.inspector||'Inspetor')}<br>${qualityEscape(event.result?.reason || event.description)} • Destino: ${qualityEscape(event.result?.destination || 'Desmontagem')}</p>`).join('') || '<p class="text-xs text-slate-500 p-3">Nenhuma reprovação no período.</p>';
     }catch(error){qualityMetricsTime=0;qualityEl('quality-results-list').textContent='Não foi possível atualizar os indicadores. Tente novamente.';console.error(error);}
 }
-document.addEventListener('DOMContentLoaded',()=>loadQualityMetrics());
+document.addEventListener('DOMContentLoaded', () => {
+    loadQualityMetrics();
+    qualityEl('quality-inspection-timer').addEventListener('click', event => {
+        const button = event.target.closest('[data-inspection-timer]');
+        if (button && !button.disabled) setQualityInspectionTimer(button.dataset.inspectionTimer);
+    });
+    setInterval(paintQualityInspectionTimer, 1000);
+});

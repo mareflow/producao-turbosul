@@ -37,7 +37,11 @@ function extract(file,name){const s=fs.readFileSync(file,'utf8'),start=s.search(
     delete storage[oldTimer];
     rpcError=Error('Recebimento mudou');await assert.rejects(ui.decide(panel,false),/Recebimento mudou/);assert.equal(reloads,0);rpcError=null;
     await ui.decide(panel,false);assert.equal(reloads,1);assert.equal(calls.at(-1).name,'inspect_new_core');assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1).args)),{p_order:'order',p_receipt:'one',p_approved:false,p_note:'Aplicação incorreta'});
+    flow.requestTransferObservation=async()=>null;
+    assert.equal(await ui.decide(panel,true),false,'cancelar a conferência não envia à Montagem');
+    flow.requestTransferObservation=async()=> 'Verificar alinhamento';
     await ui.decide(panel,true);assert.equal(calls.at(-1).args.p_approved,true);
+    assert.match(calls.at(-1).args.p_note,/Observação para Montagem: Verificar alinhamento/);
     core.tracking_data.push(review('one','REPROVADO','<script>Erro de aplicação</script>'));
     assert.ok(flow.inspectionBanner(selected,'CONJUNTO ROTATIVO').includes('&lt;script&gt;'));
     assert.ok(!flow.inspectionBanner(selected,'REPAROS'));

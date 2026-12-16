@@ -210,6 +210,40 @@ function order() { return { triage_parts: tables.checklist_analysis_general, pur
     assert.equal(flow.balancingParts(context.selectedOS).length,1,'Uma etapa por vez: carcaças não são balanceadas separadamente');
     context.selectedOS.full_tracking=[];
     assert.equal(vm.runInContext('getActiveBalancingComponent().raw',context),null,'Não cria peça inteira quando o setor fica vazio');
+    tables.service_orders[0].status='Em Produção';
+    sector = 'BANCADA';
+    tables.component_tracking = [
+        {service_order_id:'os',component_name:'CCO',current_stage:'BANCADA',tracking_data:[{service:'Análise',duration_seconds:47}]},
+        {service_order_id:'os',component_name:'CT',current_stage:'BANCADA',tracking_data:[]}
+    ];
+    const alerts = [];
+    let reloads = 0;
+    context.alert = value => alerts.push(value);
+    context.location = { reload(){reloads++;} };
+    flow.requestTransferObservation = async () => null;
+    const beforeCancel = JSON.stringify(tables);
+    await flow.send('CCO', 'SOLDA');
+    assert.equal(JSON.stringify(tables),beforeCancel,'cancelar não movimenta nem grava');
+    flow.requestTransferObservation = async () => '  Fazer faceamento.\nConferir <folga>.  ';
+    await flow.send('CCO','SOLDA');
+    const cco = tables.component_tracking[0];
+    assert.equal(cco.current_stage,'SOLDA');
+    assert.equal(cco.tracking_data[0].duration_seconds,47);
+    assert.equal(cco.tracking_data.at(-1).observation,'Fazer faceamento.\nConferir <folga>.');
+    assert.match(tables.history_events.at(-1).details,/Observação: Fazer faceamento/);
+    const incoming = flow.renderIncomingObservation(order(),'CCO','SOLDA');
+    assert.match(incoming,/Observação de Bancada/);
+    assert.match(incoming,/Conferir &lt;folga&gt;/);
+    assert.equal(flow.renderIncomingObservation(order(),'CCO','BANCADA'),'');
+    assert.equal(flow.renderIncomingObservation(order(),'CT','SOLDA'),'');
+    sector = 'SOLDA';
+    flow.requestTransferObservation = async () => '';
+    await flow.send('CCO','BANCADA');
+    assert.equal(cco.current_stage,'BANCADA','campo vazio permite encaminhar');
+    assert.equal(flow.renderIncomingObservation(order(),'CCO','BANCADA'),'','nota antiga não reaparece na próxima transferência');
+    assert.match(cco.tracking_data.at(-2).observation,/faceamento/);
+    assert.equal(reloads,2);
+    assert.ok(alerts.every(message=>message.startsWith('Peça encaminhada')));
     console.log('OK: produção, retornos, compra, Qualidade → Expedição → Finalizado, standby, indicadores e proteção contra tela antiga');
     console.log('OK: 150 rotas sem motivo e 18 bloqueios; somente eixo direto, conjunto montado pela Montagem e retorno balanceado antes do carcaçamento');
 })().catch(error => { console.error(error); process.exitCode = 1; });

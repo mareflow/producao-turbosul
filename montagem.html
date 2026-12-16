@@ -593,7 +593,7 @@
                 (isNewCore(selectedOS) && ProductionFlow.component(t.component_name) === 'REPAROS') ||
                 ![...ProductionFlow.core, 'CT','CCO','CONJUNTO ROTATIVO'].includes(ProductionFlow.component(t.component_name)));
             accompaniment.innerHTML = '<p class="text-xs font-bold text-slate-500 mb-2">PEÇAS DE ACOMPANHAMENTO — localização e encaminhamento</p>' +
-                annexes.map(t => '<div class="flex flex-wrap items-center gap-2 mb-2"><span class="text-xs font-bold">' + Rework.escape(t.component_name) + ': ' + Rework.escape(t.current_stage) + '</span>' + (t.current_stage === 'MONTAGEM' ? '<details class="text-xs"><summary class="cursor-pointer text-blue-700">Encaminhar / retornar</summary>' + ProductionFlow.render(t.component_name) + '</details>' : '') + '</div>').join('');
+                annexes.map(t => '<div class="mb-2"><div class="flex flex-wrap items-center gap-2"><span class="text-xs font-bold">' + Rework.escape(t.component_name) + ': ' + Rework.escape(t.current_stage) + '</span>' + (t.current_stage === 'MONTAGEM' ? '<details class="text-xs"><summary class="cursor-pointer text-blue-700">Encaminhar / retornar</summary>' + ProductionFlow.render(t.component_name) + '</details>' : '') + '</div>' + ProductionFlow.renderIncomingObservation(selectedOS, t.component_name, 'MONTAGEM') + '</div>').join('');
             accompaniment.classList.toggle('hidden', annexes.length === 0);
 
             if (etapa === 'NUCLEO') {
