@@ -515,14 +515,15 @@
                 const isNewCore = name === CoreInspection.component && ProductionFlow.isNew(selectedOS);
                 const inspection = isNewCore ? ProductionFlow.coreInspection(selectedOS) : null;
                 const receipt = inspection?.review ? null : inspection?.receipt;
-                const tasks = receipt ? [CoreInspection.service] : isNewCore ? [] : (comp.isSpecial ? comp.items : STRUCTURE[name] || ['AJUSTE GERAL BANCADA']);
+                const componentTasks = isNewCore ? [] : (comp.isSpecial ? comp.items : STRUCTURE[name]) || ['AJUSTE GERAL BANCADA'];
+                const tasks = [...new Set([...componentTasks, 'ACABAMENTO DE SOLDA'])];
                 const trackingData = ProductionFlow.logs(trk);
                 if (receipt) CoreInspection.rescueLegacyTimer(selectedOS.id, receipt, trackingData);
 
-                const itemHtml = tasks.map(t => {
+                const renderTask = (t, inspectionReceipt = null) => {
                     const cleanItemName = t.replace(/\s+/g, '_').toLowerCase();
-                    const savedLog = receipt ? CoreInspection.savedTime(trackingData, receipt) : trackingData.find(log => log.service === t);
-                    const task = receipt ? CoreInspection.task(receipt.receipt_id) : t;
+                    const savedLog = inspectionReceipt ? CoreInspection.savedTime(trackingData, inspectionReceipt) : trackingData.find(log => log.service === t);
+                    const task = inspectionReceipt ? CoreInspection.task(inspectionReceipt.receipt_id) : t;
                     const timerKey = `timer_${selectedOS.id}_${name}_${task}`;
                     const pausedKey = `timer_paused_${selectedOS.id}_${name}_${task}`;
                     const startTimeStr = localStorage.getItem(timerKey);
@@ -538,7 +539,7 @@
                         const min = Math.floor(savedLog.duration_seconds / 60);
                         const sec = savedLog.duration_seconds % 60;
                         timeBadgeHtml = `<span class="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded font-black uppercase border border-emerald-100"><i class="fa-solid fa-clock mr-1"></i> ${min}:${sec.toString().padStart(2, '0')} min</span>`;
-                        actionBtnHtml = receipt ? '<span class="text-xs font-bold text-emerald-700">Tempo registrado</span>' : `
+                        actionBtnHtml = inspectionReceipt ? '<span class="text-xs font-bold text-emerald-700">Tempo registrado</span>' : `
                             <button type="button" onclick="resumeSavedServiceTimer('${name}', '${t}', ${savedLog.duration_seconds})" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-1 px-2 rounded-lg transition-all uppercase text-[9px] tracking-wider border border-slate-200 shadow-sm" title="Retomar contagem e somar mais tempo"><i class="fa-solid fa-play mr-1 text-[8px]"></i> Retomar</button>
                         `;
                     } else if (isActive) {
@@ -563,14 +564,14 @@
                             <button type="button" onclick="stopServiceTimer('${name}', '${task}')" class="text-xs bg-red-600 hover:bg-red-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-stop mr-1"></i> Encerrar</button>
                         `;
                     } else {
-                        if (receipt) timeBadgeHtml = '<span class="text-xs font-bold text-slate-600">0:00</span>';
+                        if (inspectionReceipt) timeBadgeHtml = '<span class="text-xs font-bold text-slate-600">0:00</span>';
                         actionBtnHtml = `<button type="button" onclick="startServiceTimer('${name}', '${task}')" class="text-xs bg-turbo-indigo hover:bg-indigo-700 text-white font-bold py-1 px-3 rounded-lg transition-all uppercase text-[9px] tracking-wider"><i class="fa-solid fa-play mr-1"></i> Iniciar</button>`;
                     }
 
                     return `
-                        <div class="flex flex-wrap items-center justify-between gap-2 py-2 ${receipt ? 'mt-3 px-3 border border-amber-200 bg-white' : 'border-b border-slate-50 last:border-0 hover:bg-slate-50/50 px-2'} rounded-lg transition">
+                        <div class="flex flex-wrap items-center justify-between gap-2 py-2 ${inspectionReceipt ? 'mt-3 px-3 border border-amber-200 bg-white' : 'border-b border-slate-50 last:border-0 hover:bg-slate-50/50 px-2'} rounded-lg transition">
                             <div class="flex items-center space-x-3">
-                                ${receipt ? '<span class="text-xs font-bold text-slate-800">Tempo da conferência</span>' : `<label class="flex items-center space-x-3 cursor-pointer group">
+                                ${inspectionReceipt ? '<span class="text-xs font-bold text-slate-800">Tempo da conferência</span>' : `<label class="flex items-center space-x-3 cursor-pointer group">
                                     <input type="checkbox" ${isSent ? 'disabled' : ''} ${savedLog ? 'checked' : ''} class="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600" data-service="${t}">
                                     <span class="text-xs font-bold text-slate-500 group-hover:text-slate-800 transition uppercase">${t}</span>
                                 </label>`}
@@ -580,7 +581,7 @@
                                 ${!isSent ? actionBtnHtml : ''}
                             </div>
                         </div>`;
-                }).join('');
+                };
 
                 // Banner de Retrabalho
                 const retraBannerHtml = (comp.type === 'RETRABALHO' && comp.retrabalhoObs) ? `
@@ -602,11 +603,11 @@
                             <span class="text-[10px] font-black uppercase px-4 py-1.5 ${badgeColor} text-white rounded-full">${badgeText}</span>
                         </div>
                         ${!canMove ? '<p class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-3">Os serviços estão liberados. Valide o checklist 3 do Caracol acima para encaminhar a CT.</p>' : ''}
-                        ${CoreInspection.render(selectedOS, name, receipt ? itemHtml : '')}
+                        ${CoreInspection.render(selectedOS, name, receipt ? renderTask(CoreInspection.service, receipt) : '')}
                         ${retraBannerHtml}
                         ${Rework.render(name, !isSent, false)}
                         <div class="flex-grow overflow-y-auto max-h-[300px] pr-1">
-                            ${receipt ? '' : itemHtml}
+                            ${tasks.map(task => renderTask(task)).join('')}
                         </div>
                         <div class="mt-4 pt-4 border-t grid grid-cols-2 gap-2">
                             <div class="col-span-2">${ProductionFlow.render(name, !isSent && canMove)}</div>
