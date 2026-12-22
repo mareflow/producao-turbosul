@@ -39,11 +39,12 @@
             background-size: 30px 30px;
         }
     </style>
+    <script defer src="js/boas-festas.js"></script>
 </head>
 <body class="text-brand-gray h-screen max-h-screen flex flex-col overflow-hidden font-sans">
 
     <!-- HEADER CORPORATIVO -->
-    <header class="bg-white border-b border-brand-border px-8 py-4 flex items-center justify-between sticky top-0 z-50 shadow-sm">
+    <header class="shrink-0 bg-white border-b border-brand-border px-8 py-4 flex items-center justify-between sticky top-0 z-50 shadow-sm">
         <div class="flex items-center space-x-4">
             <!-- A Logo se destaca no fundo branco -->
             <img src="https://i.postimg.cc/Jh5Jvrc9/IMG-7901.png" alt="TurboSul Logo" class="h-12 w-12 object-contain drop-shadow-sm">
@@ -66,7 +67,7 @@
         </div>
     </header>
 
-    <div class="flex flex-1 h-[calc(100vh-81px)] max-h-[calc(100vh-81px)] overflow-hidden p-6 gap-6">
+    <div class="flex flex-1 min-h-0 overflow-hidden p-6 gap-6">
         
         <!-- COLUNA ESQUERDA: LISTA GERAL DE ORDENS -->
         <!-- BUG DO SCROLL FIXADO: container ganhou min-h-0 para o Flexbox calcular corretamente o limite da tela -->

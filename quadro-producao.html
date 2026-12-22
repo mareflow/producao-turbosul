@@ -17,7 +17,8 @@
             overflow-x: auto;
             gap: 1.5rem;
             padding: 1.5rem;
-            height: calc(100vh - 80px);
+            flex: 1;
+            min-height: 0;
         }
         .kanban-column {
             background-color: #e2e8f0;
@@ -65,11 +66,12 @@
         .os-card.normal { border-left-color: #3b82f6; }
         .os-card.baixa { border-left-color: #94a3b8; }
     </style>
+    <script defer src="js/boas-festas.js"></script>
 </head>
 <body class="flex flex-col h-screen overflow-hidden">
 
     <!-- HEADER -->
-    <header class="bg-white border-b px-6 py-3 flex items-center justify-between z-50 shadow-sm h-[80px] gap-4">
+    <header class="shrink-0 bg-white border-b px-6 py-3 flex items-center justify-between z-50 shadow-sm h-[80px] gap-4">
         <div class="flex items-center space-x-3 shrink-0">
             <img src="https://i.postimg.cc/Jh5Jvrc9/IMG-7901.png" alt="Logo TurboSul" class="h-9">
             <div>
